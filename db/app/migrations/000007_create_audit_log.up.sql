@@ -1,0 +1,7 @@
+CREATE TABLE audit_log (
+    id INTEGER PRIMARY KEY,
+    outbox_id INTEGER NOT NULL UNIQUE,
+    subject TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+);

@@ -1,0 +1,33 @@
+# Binaries
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+bin/
+dist/
+
+# Tests
+*.test
+*.out
+coverage.txt
+coverage.html
+
+# Go workspace
+go.work
+go.work.sum
+
+# Environment
+.env
+.env.*
+
+# Local SQLite databases
+/data/
+
+# Web UI
+/web/node_modules/
+
+# Editor and OS
+.idea/
+.vscode/
+.DS_Store

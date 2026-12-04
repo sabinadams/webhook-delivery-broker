@@ -1,0 +1,153 @@
+# SQLite has no server process. app-db creates the database file, and the
+# app service migrates it and serves the API. The outbox publisher and the
+# consumer groups read the same file. NATS JetStream is the broker.
+#   ./data/app/app.db   users, webhooks, event_outbox, deliveries, audit_log
+# The desk (http://127.0.0.1:5174) is the UI for the API.
+# Webhook Tester (http://127.0.0.1:8090) shows the requests the worker sends.
+# Host ports sit next to webhook-delivery-service so both stacks can run.
+
+x-sqlite: &sqlite
+  image: alpine:3.22
+  restart: unless-stopped
+  command:
+    - /bin/sh
+    - -c
+    - |
+      apk add --no-cache sqlite >/dev/null
+      sqlite3 "$$DB_FILE" "PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000;"
+      chmod a+rwx /data
+      chmod a+rw "$$DB_FILE"
+      exec sleep infinity
+
+services:
+  nats:
+    image: nats:2.11-alpine
+    restart: unless-stopped
+    command: ["-js", "-sd", "/data", "-m", "8222"]
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    volumes:
+      - nats_data:/data
+
+  app-db:
+    <<: *sqlite
+    environment:
+      DB_FILE: /data/app.db
+    volumes:
+      - ./data/app:/data
+    healthcheck:
+      test: ["CMD", "sqlite3", "/data/app.db", "SELECT 1"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 5s
+
+  app:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "8081:8080"
+    environment:
+      ADDR: ":8080"
+      APP_DB: /data/app.db
+    volumes:
+      - ./data/app:/data
+    depends_on:
+      app-db:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/healthz"]
+      interval: 2s
+      timeout: 2s
+      retries: 20
+      start_period: 5s
+
+  outbox-publisher:
+    build: .
+    restart: unless-stopped
+    entrypoint: ["publisher"]
+    environment:
+      APP_DB: /data/app/app.db
+      NATS_URL: nats://nats:4222
+      OUTBOX_CHUNK: "100"
+      OUTBOX_POLL_INTERVAL: 1s
+    volumes:
+      - ./data/app:/data/app
+    depends_on:
+      app:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  webhook-consumer:
+    build: .
+    restart: unless-stopped
+    entrypoint: ["webhook-consumer"]
+    environment:
+      APP_DB: /data/app/app.db
+      NATS_URL: nats://nats:4222
+    volumes:
+      - ./data/app:/data/app
+    depends_on:
+      app:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  audit-consumer:
+    build: .
+    restart: unless-stopped
+    entrypoint: ["audit-consumer"]
+    environment:
+      APP_DB: /data/app/app.db
+      NATS_URL: nats://nats:4222
+    volumes:
+      - ./data/app:/data/app
+    depends_on:
+      app:
+        condition: service_healthy
+      nats:
+        condition: service_started
+
+  delivery-worker:
+    build: .
+    restart: unless-stopped
+    entrypoint: ["worker"]
+    environment:
+      APP_DB: /data/app/app.db
+      DELIVERY_CHUNK: "20"
+      DELIVERY_POLL_INTERVAL: 1s
+      DELIVERY_MAX_ATTEMPTS: "5"
+      DELIVERY_BACKOFF: 1s
+      DELIVERY_MAX_BACKOFF: 1m
+      DELIVERY_TIMEOUT: 10s
+      DELIVERY_CLAIM_TIMEOUT: 30s
+      DELIVERY_LOOPBACK_HOST: host.docker.internal
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./data/app:/data/app
+    depends_on:
+      app:
+        condition: service_healthy
+
+  web:
+    build: ./web
+    restart: unless-stopped
+    ports:
+      - "5174:80"
+    depends_on:
+      app:
+        condition: service_healthy
+
+  webhook-tester:
+    image: ghcr.io/tarampampam/webhook-tester:2
+    restart: unless-stopped
+    environment:
+      AUTO_CREATE_SESSIONS: "true"
+    ports:
+      - "8090:8080"
+
+volumes:
+  nats_data:
