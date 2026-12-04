@@ -50,10 +50,15 @@ flowchart LR
     subject --> webhooks[webhook-delivery]
     subject --> audit[audit]
     subject --> more[further groups]
-    webhooks -->|writes a row per URL| queue[(deliveries)]
+    webhooks -->|writes a row per URL| queue
     queue --> worker[Delivery worker]
     worker --> urls[Subscribed webhook URLs]
-    audit -->|writes a row| log[(audit_log)]
+    audit -->|writes a row| log
+
+    subgraph appdb ["app.db"]
+        queue[deliveries]
+        log[audit_log]
+    end
 ```
 
 | Piece | Responsibility |

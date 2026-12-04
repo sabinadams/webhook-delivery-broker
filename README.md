@@ -12,18 +12,24 @@ The API commits the `users` row and an `event_outbox` row together. The publishe
 
 ```mermaid
 flowchart LR
-    api[API] -->|same transaction| outbox[(event_outbox)]
+    api[API] -->|same transaction| outbox
     outbox --> publisher[Outbox publisher]
     publisher --> nats[user.events]
     nats --> webhooks[webhook-delivery]
     nats --> audit[audit]
-    webhooks -->|writes a row per URL| deliveries[(deliveries)]
+    webhooks -->|writes a row per URL| deliveries
     deliveries --> worker[Delivery worker]
     worker --> url[Webhook URL]
-    audit -->|writes a row| log[(audit_log)]
+    audit -->|writes a row| log
+
+    subgraph appdb ["app.db"]
+        outbox[event_outbox]
+        deliveries[deliveries]
+        log[audit_log]
+    end
 ```
 
-The worker hangs off `deliveries`. The webhook group writes those rows after NATS delivers the event, and the worker reads them from there.
+`event_outbox`, `deliveries`, and `audit_log` are tables in the one SQLite file. The webhook group writes `deliveries` after NATS delivers the event, and the worker reads those rows.
 
 Events are `user.created`, `user.updated`, and `user.deleted`. A webhook listens to the subset stored in `webhook_events`. A delete stores the subscribed webhooks on the outbox payload before they cascade away, and the webhook group uses that snapshot for `user.deleted`.
 
