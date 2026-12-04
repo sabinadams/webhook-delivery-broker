@@ -8,20 +8,22 @@ The database-only version of this pipeline, where one relay is the only reader o
 
 ## How a change becomes a call
 
-The API commits the `users` row and an `event_outbox` row together. The publisher polls unpublished rows and publishes each payload to `user.events`, using the outbox id as the JetStream message id. It sets `published_at` after that publish returns. The `webhook-delivery` group then matches subscriptions and inserts `deliveries` rows. The delivery worker, part of that same group, POSTs those rows. The `audit` group appends the same record to `audit_log` on its own cursor.
+The API commits the `users` row and an `event_outbox` row together. The publisher polls unpublished rows and publishes each payload to `user.events`, using the outbox id as the JetStream message id. It sets `published_at` after that publish returns. The `webhook-delivery` group then matches subscriptions and writes one `deliveries` row per URL. The delivery worker reads those rows and POSTs them. The `audit` group writes the same event to `audit_log` on its own cursor.
 
 ```mermaid
 flowchart LR
-    api[API] -->|same transaction| db[(app.db)]
-    db --> publisher[Outbox publisher]
+    api[API] -->|same transaction| outbox[(event_outbox)]
+    outbox --> publisher[Outbox publisher]
     publisher --> nats[user.events]
     nats --> webhooks[webhook-delivery]
     nats --> audit[audit]
-    webhooks --> db
-    db --> worker[Delivery worker]
+    webhooks -->|writes a row per URL| deliveries[(deliveries)]
+    deliveries --> worker[Delivery worker]
     worker --> url[Webhook URL]
-    audit --> db
+    audit -->|writes a row| log[(audit_log)]
 ```
+
+The worker hangs off `deliveries`. The webhook group writes those rows after NATS delivers the event, and the worker reads them from there.
 
 Events are `user.created`, `user.updated`, and `user.deleted`. A webhook listens to the subset stored in `webhook_events`. A delete stores the subscribed webhooks on the outbox payload before they cascade away, and the webhook group uses that snapshot for `user.deleted`.
 
